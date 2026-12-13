@@ -118,6 +118,56 @@
     color: #ffb4b4; background: rgba(40,4,4,.75); border: 1px solid rgba(255,120,120,.4);
     border-radius: 8px; padding: 8px 12px; font-size: 12px; display: none;
   }
+
+  /* ---- portrait phones: full-screen stage, blessing on top, tree below ---- */
+  @media (max-aspect-ratio: 99/100) {
+    body { padding: 0; }
+    #stage {
+      width: 100vw; height: 100dvh; max-height: none; aspect-ratio: auto;
+      background:
+        radial-gradient(ellipse 72% 34% at 50% 60%, rgba(147,51,234,.15), rgba(147,51,234,0) 70%),
+        radial-gradient(ellipse 86% 18% at 50% 84%, rgba(56,150,230,.10), rgba(56,150,230,0) 70%),
+        #020308;
+    }
+    #vignette {
+      background: radial-gradient(ellipse 88% 62% at 50% 58%, rgba(0,0,0,0) 55%, rgba(0,0,4,.55) 100%);
+    }
+    #caption {
+      left: 50%; top: calc(max(env(safe-area-inset-top, 0px), 14px) + 2.4cqh);
+      width: 94cqw; text-align: center;
+    }
+    #caption .kicker {
+      font-size: min(5.6cqw, 3cqh); letter-spacing: .34em; text-indent: .34em;
+      transform: rotate(-2deg); transform-origin: center;
+    }
+    #caption h1 {
+      margin-top: .8cqh; font-size: min(14cqw, 7.4cqh); line-height: 1.18;
+      letter-spacing: .08em; text-indent: .08em;
+      transform: rotate(-2deg); transform-origin: center;
+    }
+    #caption .kaomoji { margin-top: .9cqh; font-size: min(5.4cqw, 2.9cqh); }
+    #caption .rule {
+      margin: 1.9cqh auto .1cqh; width: min(44cqw, 230px);
+      background: linear-gradient(90deg, rgba(242,201,107,0), rgba(242,201,107,.95), rgba(242,201,107,0));
+    }
+    #caption .merry {
+      margin-top: .2cqh; padding-right: 0; font-size: min(11.4cqw, 6.1cqh);
+      transform: rotate(-2deg); transform-origin: center;
+    }
+    #edition {
+      left: 50%; transform: translateX(-50%); text-align: center;
+      bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 62px);
+      font-size: min(2.75cqw, 1.7cqh); letter-spacing: .24em; text-indent: .24em;
+      max-width: 94cqw;
+    }
+    #controls {
+      right: max(14px, env(safe-area-inset-right, 0px));
+      bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 12px);
+      gap: 10px;
+    }
+    #controls button { min-height: 40px; padding: 0 17px; font-size: 15px; }
+    @media (hover: none) { #controls { opacity: .8; } #controls button { padding: 0 17px; font-size: 15px; } }
+  }
 </style>
 </head>
 <body>
@@ -170,6 +220,8 @@
   var isSmall = Math.min(window.innerWidth, window.innerHeight) < 620 ||
     /Android|iPhone|iPad/i.test(navigator.userAgent || "");
   var DENSITY = isSmall ? 0.5 : 1.0;
+  /* portrait framing state, set in resize(); landscape keeps the original shot */
+  var isPortrait = false, portraitDistScale = 1, discScale = 1;
 
   /* ---------- renderer / scene / bloom ---------- */
   var renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: true });
@@ -1179,7 +1231,8 @@
       var m = burstPool[ev.slot];
       m.uniforms.uBurstT.value = p;
       m.uniforms.uBurstRad.value = ev.r;
-      m.uniforms.uBurstOrigin.value.set(ev.o[0], ev.o[1], ev.o[2]);
+      /* pull the wide climax bursts inside the narrow portrait frame */
+      m.uniforms.uBurstOrigin.value.set(ev.o[0] * (isPortrait ? 0.6 : 1), ev.o[1], ev.o[2]);
     });
     SURFACE_BURSTS.forEach(function (ev) {
       var p = (t - ev.s) / ev.d;
@@ -1313,28 +1366,52 @@
     { t: 14.5, az: 226, dist: 18.0, camY: 6.95, tgtY: 5.0,   shift: 3.35 },
     { t: 18.0, az: 234, dist: 17.8, camY: 6.9,  tgtY: 5.0,   shift: 3.38 }
   ];
+  /* portrait version of the same 18 s move, tuned for a ~9:19.5 phone:
+     farther back and a little higher so the whole tree, atom core and
+     (slightly gathered) disc fit the narrow frame; instead of shifting
+     right for the caption, the target rises so the tree settles below
+     the blessing text. Distances are rescaled per aspect in resize(). */
+  var KEYS_P = [
+    { t: 0.0,  az: -20, dist: 3.7,  camY: 11.9, tgtY: 10.78, shift: 0 },
+    { t: 1.0,  az: 4,   dist: 4.1,  camY: 11.6, tgtY: 10.7,  shift: 0 },
+    { t: 2.0,  az: 30,  dist: 10.5, camY: 1.7,  tgtY: 0.35,  shift: 0 },
+    { t: 3.0,  az: 54,  dist: 18.0, camY: 3.4,  tgtY: 3.8,   shift: 0 },
+    { t: 4.5,  az: 88,  dist: 12.0, camY: 8.4,  tgtY: 6.7,   shift: 0 },
+    { t: 6.0,  az: 120, dist: 15.5, camY: 9.2,  tgtY: 6.8,   shift: 0 },
+    { t: 8.0,  az: 154, dist: 22.2, camY: 10.5, tgtY: 5.4,   shift: 0 },
+    { t: 10.5, az: 186, dist: 24.1, camY: 10.8, tgtY: 5.35,  shift: 0 },
+    { t: 12.5, az: 208, dist: 24.9, camY: 11.0, tgtY: 5.7,   shift: 0 },
+    { t: 14.5, az: 226, dist: 25.5, camY: 11.4, tgtY: 6.15,  shift: 0 },
+    { t: 18.0, az: 234, dist: 25.3, camY: 11.3, tgtY: 6.2,   shift: 0 }
+  ];
   var FIELDS = ["az", "dist", "camY", "tgtY", "shift"];
-  var TANGENTS = KEYS.map(function (k, i) {
-    var prev = KEYS[Math.max(0, i - 1)], next = KEYS[Math.min(KEYS.length - 1, i + 1)];
-    var dt = Math.max(0.001, next.t - prev.t), m = {};
-    FIELDS.forEach(function (f) { m[f] = (next[f] - prev[f]) / dt; });
-    return m;
-  });
+  function makeTangents(keys) {
+    return keys.map(function (k, i) {
+      var prev = keys[Math.max(0, i - 1)], next = keys[Math.min(keys.length - 1, i + 1)];
+      var dt = Math.max(0.001, next.t - prev.t), m = {};
+      FIELDS.forEach(function (f) { m[f] = (next[f] - prev[f]) / dt; });
+      return m;
+    });
+  }
+  var TANGENTS = makeTangents(KEYS);
+  var TANGENTS_P = makeTangents(KEYS_P);
   /* soften tangents into the final hold so it settles instead of overshooting */
   TANGENTS[KEYS.length - 1] = { az: 1.6, dist: -0.06, camY: -0.01, tgtY: 0, shift: 0.01 };
   TANGENTS[KEYS.length - 2] = { az: 3.2, dist: 0.25, camY: -0.03, tgtY: -0.01, shift: 0.35 };
+  TANGENTS_P[KEYS_P.length - 1] = { az: 1.6, dist: -0.05, camY: -0.01, tgtY: 0.01, shift: 0 };
+  TANGENTS_P[KEYS_P.length - 2] = { az: 3.2, dist: 0.2, camY: -0.02, tgtY: 0.06, shift: 0 };
 
-  function cameraAt(t) {
+  function cameraAt(t, keys, tangents) {
     var k = 0;
-    while (k < KEYS.length - 2 && t > KEYS[k + 1].t) k++;
-    var a = KEYS[k], b = KEYS[k + 1];
+    while (k < keys.length - 2 && t > keys[k + 1].t) k++;
+    var a = keys[k], b = keys[k + 1];
     var dt = b.t - a.t, u = clamp((t - a.t) / dt, 0, 1);
     var u2 = u * u, u3 = u2 * u;
     var h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u;
     var h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
     var out = {};
     FIELDS.forEach(function (f) {
-      out[f] = h00 * a[f] + h10 * dt * TANGENTS[k][f] + h01 * b[f] + h11 * dt * TANGENTS[k + 1][f];
+      out[f] = h00 * a[f] + h10 * dt * tangents[k][f] + h01 * b[f] + h11 * dt * tangents[k + 1][f];
     });
     return out;
   }
@@ -1351,6 +1428,23 @@
     composer.setSize(w, h);
     bloom.setSize(Math.round(w * pixelRatio / 2), Math.round(h * pixelRatio / 2));
     camera.aspect = w / h;
+    /* portrait: widen the lens a touch, gather the disc in slightly and
+       scale the portrait camera distances so the disc just fits the
+       frame width at any phone aspect; landscape restores everything */
+    isPortrait = camera.aspect < 0.99;
+    if (isPortrait) {
+      camera.fov = 48 + (1 - camera.aspect) * 12;
+      discScale = clamp(0.58 + 0.42 * camera.aspect, 0.74, 1);
+      var fitWidth = DISC_R * 2 * discScale * 1.02;
+      var fitDist = fitWidth / (2 * Math.tan(camera.fov * Math.PI / 360) * camera.aspect);
+      portraitDistScale = clamp(fitDist / 25.3, 0.6, 1.3);
+    } else {
+      camera.fov = 48;
+      discScale = 1;
+      portraitDistScale = 1;
+    }
+    discGroup.scale.set(discScale, 1, discScale);
+    haloGroup.scale.set(discScale, 1, discScale);
     camera.updateProjectionMatrix();
     var scale = (h * pixelRatio) / (2 * Math.tan(camera.fov * Math.PI / 360));
     allMaterials.forEach(function (m) { m.uniforms.uScale.value = scale; });
@@ -1516,7 +1610,7 @@
     /* disc ripples expanding outward */
     ripples.forEach(function (rp) {
       var ph = (t / 4 + rp.off) % 1;
-      var sc = 1.1 + ph * 6.3;
+      var sc = (1.1 + ph * 6.3) * discScale;
       rp.pts.scale.set(sc, 1, sc);
       rp.mat.uniforms.uAlphaMul.value = Math.pow(1 - ph, 1.6) * 0.34;
     });
@@ -1534,7 +1628,8 @@
     updateMeteor(t);
     updateTrail(dt);
 
-    var cam = cameraAt(t);
+    var cam = isPortrait ? cameraAt(t, KEYS_P, TANGENTS_P) : cameraAt(t, KEYS, TANGENTS);
+    if (isPortrait) cam.dist *= portraitDistScale;
     var az = cam.az * Math.PI / 180 + orbitOffset;
     camera.position.set(Math.sin(az) * cam.dist, cam.camY, Math.cos(az) * cam.dist);
     target.set(0, cam.tgtY, 0);
@@ -1547,7 +1642,9 @@
 
     var capA = smooth((t - 13.2) / 1.4);
     caption.style.opacity = capA.toFixed(3);
-    caption.style.transform = "translateY(-54%) translateX(" + ((1 - capA) * -18).toFixed(1) + "px)";
+    caption.style.transform = isPortrait
+      ? "translate(-50%, " + ((1 - capA) * -16).toFixed(1) + "px)"
+      : "translateY(-54%) translateX(" + ((1 - capA) * -18).toFixed(1) + "px)";
     edition.style.opacity = (capA * 0.9).toFixed(3);
 
     composer.render();
