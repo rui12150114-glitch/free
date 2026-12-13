@@ -101,16 +101,36 @@
   /* ---- minimal controls, reveal on hover / focus ---- */
   #controls {
     position: absolute; right: 1.6cqw; bottom: 2.6cqh; z-index: 4;
-    display: flex; gap: .6cqw; opacity: 0; transition: opacity .35s ease;
+    display: flex; gap: .6cqw;
   }
-  #stage:hover #controls, #controls:focus-within { opacity: 1; }
-  @media (hover: none) { #controls { opacity: .45; } #controls button { padding: 0 10px; font-size: 11px; } }
   #controls button {
     min-height: 36px; min-width: 36px; padding: 0 14px;
     border: 1px solid rgba(242,201,107,.35); border-radius: 999px;
     background: rgba(4,8,20,.55); color: #f2d894; font-size: 16px; letter-spacing: .14em;
     font-family: "Ma Shan Zheng", "STKaiti", "KaiTi", "楷体", serif;
     cursor: pointer; backdrop-filter: blur(6px);
+    opacity: 0; pointer-events: none;
+    transition: opacity .35s ease, background .25s ease, color .25s ease, box-shadow .25s ease;
+  }
+  #stage:hover #controls button, #controls:focus-within button { opacity: 1; pointer-events: auto; }
+  /* music toggle stays visible so the gift can be heard; replay / fullscreen still reveal on hover */
+  #controls #music {
+    opacity: .94; pointer-events: auto;
+    border-color: rgba(242,201,107,.65); background: rgba(24,14,34,.68); color: #ffe9b8;
+  }
+  #controls #music.playing {
+    opacity: .97; color: #fff3d6; border-color: rgba(249,168,212,.75);
+    box-shadow: 0 0 12px rgba(244,114,182,.35);
+  }
+  #controls #music.invite { animation: musicInvite 2.2s ease-in-out infinite; }
+  @keyframes musicInvite {
+    0%, 100% { box-shadow: 0 0 0 rgba(242,201,107,0); }
+    50% { box-shadow: 0 0 15px rgba(242,201,107,.5); }
+  }
+  @media (prefers-reduced-motion: reduce) { #controls #music.invite { animation: none; } }
+  @media (hover: none) {
+    #controls button { opacity: .45; pointer-events: auto; padding: 0 10px; font-size: 11px; }
+    #controls #music { opacity: .95; padding: 0 12px; font-size: 13px; }
   }
   #controls button:hover { background: rgba(30,24,8,.7); color: #fff1c4; }
   #err {
@@ -166,7 +186,10 @@
       gap: 10px;
     }
     #controls button { min-height: 40px; padding: 0 17px; font-size: 15px; }
-    @media (hover: none) { #controls { opacity: .8; } #controls button { padding: 0 17px; font-size: 15px; } }
+    @media (hover: none) {
+      #controls button { opacity: .8; padding: 0 17px; font-size: 15px; }
+      #controls #music { opacity: .96; padding: 0 17px; font-size: 15px; }
+    }
   }
 </style>
 </head>
@@ -182,6 +205,7 @@
   </div>
   <div id="edition" aria-hidden="true">Crystal Pink · Particle Edition</div>
   <div id="controls">
+    <button id="music" type="button" class="invite" aria-pressed="false" aria-label="播放圣诞音乐">♪ 播放音乐</button>
     <button id="replay" type="button">重播</button>
     <button id="fs" type="button">全屏</button>
   </div>
@@ -1512,6 +1536,242 @@
     if (document.fullscreenElement) { document.exitFullscreen(); }
     else if (stage.requestFullscreen) { stage.requestFullscreen(); }
   });
+
+  /* ---------- Christmas music: WebAudio music-box "Jingle Bells" ----------
+     Fully synthesized (melody + soft chord arpeggio + sleigh bells), so the
+     single HTML file plays anywhere with no audio asset and no network.
+     Browsers block audible autoplay, so it starts on the first tap / click
+     anywhere (or the music button) and loops until muted. Recording mode
+     (?clean=1) never starts it and the button stays hidden with #controls. */
+  var isClean = document.documentElement.classList.contains("clean");
+  var musicBtn = document.getElementById("music");
+  var music = {
+    ctx: null, master: null, bus: null, noise: null,
+    playing: false, started: false, userOff: false,
+    timer: null, step: 0, nextStepTime: 0, loopCount: 0, scheduled: 0
+  };
+  var BEAT = 0.40;                 /* seconds per quarter note */
+  var STEPS = 128;                 /* 16 bars x 8 eighth-note steps */
+  /* chorus melody, [beat, midi, length in beats], C major, music-box register */
+  var MELODY = [
+    [0, 76, 1], [1, 76, 1], [2, 76, 2], [4, 76, 1], [5, 76, 1], [6, 76, 2],
+    [8, 76, 1], [9, 79, 1], [10, 72, 1], [11, 74, 1], [12, 76, 4],
+    [16, 77, 1], [17, 77, 1], [18, 77, 1], [19, 77, 1],
+    [20, 77, 1], [21, 76, 1], [22, 76, 1], [23, 76, 1],
+    [24, 76, 1], [25, 74, 1], [26, 74, 1], [27, 76, 1], [28, 74, 2], [30, 67, 2],
+    [32, 76, 1], [33, 76, 1], [34, 76, 2], [36, 76, 1], [37, 76, 1], [38, 76, 2],
+    [40, 76, 1], [41, 79, 1], [42, 72, 1], [43, 74, 1], [44, 76, 4],
+    [48, 77, 1], [49, 77, 1], [50, 77, 1], [51, 77, 1],
+    [52, 77, 1], [53, 76, 1], [54, 76, 1], [55, 76, 1],
+    [56, 79, 1], [57, 79, 1], [58, 77, 1], [59, 74, 1], [60, 72, 4]
+  ];
+  var melodyAt = {};
+  MELODY.forEach(function (n) { melodyAt[n[0] * 2] = n; });
+  var BARS = ["C", "C", "C", "C", "F", "C", "G", "G",
+              "C", "C", "C", "C", "F", "C", "G", "C"];
+  var CHORDS = {
+    C: { bass: 48, tones: [52, 55, 60] },
+    F: { bass: 41, tones: [53, 57, 60] },
+    G: { bass: 43, tones: [50, 55, 59] }
+  };
+  var ARP = [0, 1, 2, 1];
+  function midiHz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+  /* diatonic third below, for the soft harmony on alternate loops */
+  function thirdBelow(m) {
+    var scale = [0, 2, 4, 5, 7, 9, 11], pc = ((m % 12) + 12) % 12;
+    var idx = scale.indexOf(pc);
+    if (idx < 0) return m - 4;
+    var below = idx - 2, oct = 0;
+    if (below < 0) { below += 7; oct = -12; }
+    return m - pc + scale[below] + oct;
+  }
+  function musicBox(midi, time, peak, ringSeconds) {
+    var ctx = music.ctx, f = midiHz(midi);
+    var partials = [[1, 1, 1], [3.01, 0.16, 0.45], [5.98, 0.05, 0.22]];
+    partials.forEach(function (p) {
+      var osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = f * p[0];
+      var dur = Math.max(0.35, ringSeconds * p[2]);
+      g.gain.setValueAtTime(0, time);
+      g.gain.linearRampToValueAtTime(peak * p[1], time + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+      osc.connect(g); g.connect(music.bus);
+      osc.start(time); osc.stop(time + dur + 0.05);
+    });
+    music.scheduled++;
+  }
+  function softBass(midi, time) {
+    var ctx = music.ctx, f = midiHz(midi);
+    [["sine", 0.10], ["triangle", 0.045]].forEach(function (v) {
+      var osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = v[0]; osc.frequency.value = f;
+      g.gain.setValueAtTime(0, time);
+      g.gain.linearRampToValueAtTime(v[1], time + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, time + BEAT * 3.4);
+      osc.connect(g); g.connect(music.bus);
+      osc.start(time); osc.stop(time + BEAT * 3.4 + 0.05);
+    });
+    music.scheduled++;
+  }
+  function softPad(tones, time) {
+    var ctx = music.ctx, dur = BEAT * 4;
+    tones.forEach(function (m) {
+      var osc = ctx.createOscillator(), g = ctx.createGain(), flt = ctx.createBiquadFilter();
+      osc.type = "triangle"; osc.frequency.value = midiHz(m + 12);
+      flt.type = "lowpass"; flt.frequency.value = 900;
+      g.gain.setValueAtTime(0, time);
+      g.gain.linearRampToValueAtTime(0.011, time + 0.45);
+      g.gain.setValueAtTime(0.011, time + dur - 0.4);
+      g.gain.linearRampToValueAtTime(0, time + dur);
+      osc.connect(flt); flt.connect(g); g.connect(music.bus);
+      osc.start(time); osc.stop(time + dur + 0.05);
+    });
+    music.scheduled++;
+  }
+  function sleighBell(time, peak) {
+    var ctx = music.ctx;
+    var src = ctx.createBufferSource(); src.buffer = music.noise;
+    var flt = ctx.createBiquadFilter();
+    flt.type = "bandpass"; flt.frequency.value = 7200; flt.Q.value = 0.9;
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0, time);
+    g.gain.linearRampToValueAtTime(peak, time + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + 0.11);
+    src.connect(flt); flt.connect(g); g.connect(music.bus);
+    src.start(time); src.stop(time + 0.14);
+    music.scheduled++;
+  }
+  function scheduleStep(step, time, loopCount) {
+    var bar = Math.floor(step / 8), inBar = step % 8;
+    var chord = CHORDS[BARS[bar]];
+    var note = melodyAt[step];
+    if (note) {
+      musicBox(note[1], time, 0.20, Math.min(2.4, 0.9 + note[2] * BEAT * 1.15));
+      if (loopCount % 2 === 1 && note[2] >= 1) {
+        musicBox(thirdBelow(note[1]), time, 0.055, 1.1);
+      }
+    }
+    if (inBar === 0) { softBass(chord.bass, time); softPad(chord.tones, time); }
+    if (inBar % 2 === 0) {
+      musicBox(chord.tones[ARP[inBar / 2]], time, 0.045, 1.15);
+    }
+    /* sleigh bells on beats 2 and 4, with a soft shake into the next bar */
+    if (bar < 15) {
+      if (inBar === 2 || inBar === 6) sleighBell(time, 0.05);
+      if (inBar === 7) sleighBell(time, 0.022);
+    }
+  }
+  function schedulerTick() {
+    var ctx = music.ctx;
+    if (!ctx) return;
+    while (music.nextStepTime < ctx.currentTime + 0.35) {
+      scheduleStep(music.step, music.nextStepTime, music.loopCount);
+      music.step++;
+      if (music.step >= STEPS) { music.step = 0; music.loopCount++; }
+      music.nextStepTime += BEAT / 2;
+    }
+  }
+  function buildAudio() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    var ctx = new AC();
+    var comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18; comp.ratio.value = 6;
+    comp.connect(ctx.destination);
+    var master = ctx.createGain();
+    master.gain.value = 0;
+    master.connect(comp);
+    var bus = ctx.createGain();
+    bus.gain.value = 1;
+    bus.connect(master);
+    /* gentle echo so the music box rings like a snowy hall */
+    var delay = ctx.createDelay(1); delay.delayTime.value = BEAT * 0.75;
+    var fb = ctx.createGain(); fb.gain.value = 0.24;
+    var damp = ctx.createBiquadFilter(); damp.type = "lowpass"; damp.frequency.value = 2600;
+    var wet = ctx.createGain(); wet.gain.value = 0.13;
+    bus.connect(delay); delay.connect(damp); damp.connect(fb); fb.connect(delay);
+    damp.connect(wet); wet.connect(master);
+    var noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.15), ctx.sampleRate);
+    var data = noise.getChannelData(0);
+    for (var i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    music.ctx = ctx; music.master = master; music.bus = bus; music.noise = noise;
+    return true;
+  }
+  function reflectMusicButton() {
+    musicBtn.textContent = music.playing ? "♪ 静音" : "♪ 播放音乐";
+    musicBtn.setAttribute("aria-pressed", music.playing ? "true" : "false");
+    musicBtn.setAttribute("aria-label", music.playing ? "静音" : "播放圣诞音乐");
+    musicBtn.classList.toggle("playing", music.playing);
+    musicBtn.classList.toggle("invite", !music.playing && !music.started);
+  }
+  function startMusic() {
+    if (isClean || music.playing) return;
+    try {
+      if (!music.ctx && !buildAudio()) return;
+      var ctx = music.ctx;
+      if (ctx.state === "suspended") ctx.resume();
+      if (!music.started) {
+        music.started = true;
+        music.step = 0; music.loopCount = 0;
+        music.nextStepTime = ctx.currentTime + 0.08;
+      } else if (music.nextStepTime < ctx.currentTime) {
+        music.nextStepTime = ctx.currentTime + 0.08;
+      }
+      if (!music.timer) music.timer = setInterval(schedulerTick, 90);
+      schedulerTick();
+      music.playing = true;
+      var now = ctx.currentTime;
+      music.master.gain.cancelScheduledValues(now);
+      music.master.gain.setValueAtTime(music.master.gain.value, now);
+      music.master.gain.linearRampToValueAtTime(0.9, now + (music.loopCount === 0 && music.step < 4 ? 1.8 : 0.6));
+      reflectMusicButton();
+    } catch (err) { /* audio unavailable: the page still animates silently */ }
+  }
+  function stopMusic() {
+    if (!music.playing || !music.ctx) return;
+    music.playing = false;
+    var ctx = music.ctx, now = ctx.currentTime;
+    music.master.gain.cancelScheduledValues(now);
+    music.master.gain.setValueAtTime(music.master.gain.value, now);
+    music.master.gain.linearRampToValueAtTime(0, now + 0.4);
+    /* freeze the schedule where it is; resume picks the tune up again */
+    setTimeout(function () {
+      if (!music.playing && music.ctx && music.ctx.state === "running") music.ctx.suspend();
+    }, 480);
+    reflectMusicButton();
+  }
+  musicBtn.addEventListener("click", function () {
+    if (music.playing) { music.userOff = true; stopMusic(); }
+    else { music.userOff = false; startMusic(); }
+  });
+  /* first tap / click / key anywhere starts the music, unless muted by hand */
+  function firstGesture(e) {
+    if (isClean || music.playing || music.userOff) return;
+    if (e.target && e.target.closest && e.target.closest("#music")) return;
+    startMusic();
+  }
+  if (!isClean) {
+    document.addEventListener("pointerdown", firstGesture);
+    document.addEventListener("keydown", firstGesture);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden && music.playing && music.ctx && music.ctx.state === "suspended") {
+        music.ctx.resume();
+      }
+    });
+  }
+  reflectMusicButton();
+  /* verification hook, alongside __seekTree / __resumeTree */
+  window.__musicState = function () {
+    return {
+      playing: music.playing,
+      started: music.started,
+      contextState: music.ctx ? music.ctx.state : "none",
+      scheduled: music.scheduled,
+      step: music.step,
+      loopCount: music.loopCount
+    };
+  };
 
   /* ---------- adaptive quality: protect frame rate, keep density as long as possible ---------- */
   var degradeStep = 0, fpsFrames = 0, fpsSince = performance.now();
